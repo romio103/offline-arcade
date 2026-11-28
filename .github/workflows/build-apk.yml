@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,8 +22,18 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/*.apk OfflineArcade.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: OfflineArcade-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: OfflineArcade.apk
+
+      - name: Publish download link
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Offline Arcade (latest)
+          body: Tap **OfflineArcade.apk** below to download, then open it to install.
+          files: OfflineArcade.apk
+          make_latest: true
