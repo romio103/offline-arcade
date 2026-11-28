@@ -1,6 +1,6 @@
 # Offline Arcade – Android app
 
-90 offline games (more coming in batches of 15). Each game has Easy / Medium / Hard levels.
+100 offline games. Each game has Easy / Medium / Hard levels.
 The app needs **no internet permission**: every game is bundled inside it.
 
 ## Option A – Build the APK in the cloud with GitHub (no computer needed)
