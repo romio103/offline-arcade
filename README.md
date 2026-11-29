@@ -32,3 +32,14 @@ Installing the new APK over the old one keeps your best scores.
 
 - The APK is signed with a debug key so it installs right away. For Google Play you would need your own release key.
 - Min Android version: 5.0 (API 21).
+
+## Two phones (Play with a friend)
+
+1. Both phones: turn on **airplane mode**, then turn **Wi-Fi** back on.
+2. On the Android phone with the app: **Play with a friend → Host a game**. Allow the permission it asks for.
+3. The other phone scans **QR code 1** with its camera to join the private Wi-Fi.
+4. **iPhone:** scan **QR code 2** – the games open in Safari. **Android with the app:** tap **Join a friend → Connect**.
+5. The host picks one of the 10 two-player games.
+
+The host must be an Android phone with the app. If the app can't create its own Wi-Fi, turn on the
+phone's hotspot (or join any shared Wi-Fi) and tap “Use my current Wi-Fi / hotspot instead”.
