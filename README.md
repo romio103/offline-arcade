@@ -41,6 +41,8 @@ Installing the new APK over the old one keeps your best scores.
 4. **iPhone:** scan **QR code 2** – the games open in Safari. **Android with the app:** tap **Join a friend → Connect**.
 5. The host picks one of the 10 two-player games.
 
+Up to 8 phones can join. With 3 or more, everyone can play the group games (Dots & Boxes, Snakes & Ladders, Pig Dice, Crazy Eights, Math Race, Trivia Race), or the host picks an opponent for a 2-player game.
+
 The host must be an Android phone with the app. If the app can't create its own Wi-Fi, turn on the
 phone's hotspot (or join any shared Wi-Fi) and tap “Use my current Wi-Fi / hotspot instead”.
 

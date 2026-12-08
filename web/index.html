@@ -2907,29 +2907,45 @@ const QR=(()=>{const TOT=[0,26,44,70,100,134,172],ECB=[0,7,10,15,20,26,18],NB=[0
   return{make,draw}})();
 
 /* ---- connection ---- */
-const NET={ws:null,host:false,peers:0,first:'h',on:null,onPeers:null,score:[0,0],hostInfo:null,
-  connect(url,host){this.close();this.host=host;this.peers=0;let ws;try{ws=new WebSocket(url)}catch(e){this.lost('bad');return}this.ws=ws;
+const NET={ws:null,host:false,peers:0,first:'h',on:null,onPeers:null,score:[0,0],scoreKey:'',hostInfo:null,id:Math.random().toString(36).slice(2,10),roster:new Map(),pl:[],seed:1,playing:'',
+  get name(){let n=store('pname');if(!n){n='Player '+this.id.slice(0,3).toUpperCase();store('pname',n)}return n},
+  connect(url,host){this.close();this.host=host;this.peers=0;let ws;try{ws=new WebSocket(url)}catch(e){this.lost();return}this.ws=ws;
     ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}this.recv(m)};ws.onerror=()=>{};
-    ws.onclose=()=>{if(this.ws===ws){this.ws=null;this.peers=0;this.lost('closed')}};ws.onopen=()=>{if(this.onPeers)this.onPeers()}},
-  close(){if(this.ws){const w=this.ws;this.ws=null;try{w.close()}catch(e){}}this.peers=0},
+    ws.onclose=()=>{if(this.ws===ws){this.ws=null;this.peers=0;this.roster=new Map();this.lost()}};ws.onopen=()=>{this.hello();if(this.onPeers)this.onPeers()}},
+  close(){if(this.ws){const w=this.ws;this.ws=null;try{w.close()}catch(e){}}this.peers=0;this.roster=new Map()},
   send(m){if(this.ws&&this.ws.readyState===1)this.ws.send(JSON.stringify(m))},
-  get open(){return!!(this.ws&&this.ws.readyState===1)},get ready(){return this.open&&this.peers>=2},
-  recv(m){if(m.t==='peer'){const was=this.peers;this.peers=m.n;if(was>=2&&m.n<2&&curG&&curG.duel)friendLeft();if(this.onPeers)this.onPeers()}
-    else if(m.t==='start'){openDuel(m.g,m.first)}else if(m.t==='mv'){if(this.on)this.on(m.m)}else if(m.t==='lobby'){if(curG&&curG.duel)start(LOBBY,0)}},
-  lost(){if(curG&&(curG.duel||curG===LOBBY)){if(curG===LOBBY&&this.onPeers)this.onPeers();else friendLeft(true)}}};
-function friendLeft(conn){ovBox.innerHTML=`<div style="font-size:46px">📴</div><h3>${conn?'Connection lost':'Your friend left'}</h3><p>Make sure both phones are still on the same Wi-Fi.</p><div class="btns"></div>`;
+  hello(){this.roster.set(this.id,{id:this.id,name:this.name,host:this.host});this.send({t:'hello',id:this.id,name:this.name,host:this.host})},
+  get open(){return!!(this.ws&&this.ws.readyState===1)},get ready(){return this.open&&this.peers>=2&&this.roster.size>=2},
+  players(){return[...this.roster.values()].sort((a,b)=>(b.host-a.host)||(a.id<b.id?-1:1))},
+  nameOf(id){return(this.roster.get(id)||{name:'?'}).name},
+  recv(m){if(m.t==='peer'){this.peers=m.n;this.roster=new Map();this.hello();this.send({t:'who'});clearTimeout(this._chk);
+      this._chk=setTimeout(()=>{if(curG&&(curG.duel||curG.party)&&this.pl.some(id=>!this.roster.has(id)))friendLeft();if(this.onPeers)this.onPeers()},1200);if(this.onPeers)this.onPeers()}
+    else if(m.t==='who'){this.hello()}
+    else if(m.t==='hello'){this.roster.set(m.id,{id:m.id,name:String(m.name||'Player').slice(0,16),host:!!m.host});if(this.onPeers)this.onPeers()}
+    else if(m.t==='start'){if(m.pl&&!m.pl.includes(this.id)){this.playing=`${this.nameOf(m.pl[0])} and ${this.nameOf(m.pl[1])} are playing ${(DUELS.find(d=>d.id===m.g)||{}).name||'a game'}`;if(curG===LOBBY&&this.onPeers)this.onPeers();return}openDuel(m.g,m.first,m.pl)}
+    else if(m.t==='pstart'){if(m.pl.includes(this.id))openParty(m.g,m.pl,m.seed)}
+    else if(m.t==='mv'){if(this.on)this.on(m.m,m.from)}
+    else if(m.t==='lobby'){this.playing='';if(curG&&(curG.duel||curG.party))start(LOBBY,0);else if(curG===LOBBY&&this.onPeers)this.onPeers()}},
+  lost(){if(curG&&(curG.duel||curG.party||curG===LOBBY)){if(curG===LOBBY&&this.onPeers)this.onPeers();else friendLeft(true)}}};
+function friendLeft(conn){ovBox.innerHTML=`<div style="font-size:46px">📴</div><h3>${conn?'Connection lost':'A player left'}</h3><p>Make sure both phones are still on the same Wi-Fi.</p><div class="btns"></div>`;
   const b=ovBox.querySelector('.btns');$('button','pri',b,'Back to lobby').onclick=()=>start(LOBBY,0);$('button','',b,'Menu').onclick=goMenu;ov.classList.add('on')}
-function openDuel(id,first){const g=DUELS.find(d=>d.id===id);if(!g)return;NET.first=first;start(g,0)}
-function duelEnd(gid,seat,winner,msg){const win=winner===seat,draw=winner<0;if(!draw)NET.score[win?0:1]++;beep(win?880:draw?440:180,250);
-  setTimeout(()=>{ovBox.innerHTML=`<div style="font-size:46px">${draw?'🤝':win?'🏆':'😵'}</div><h3>${draw?'Draw!':win?'You win!':'Your friend wins'}</h3><p>${msg||''}<br>Score: you <b>${NET.score[0]}</b> – friend <b>${NET.score[1]}</b></p><div class="btns"></div>`;
-    const b=ovBox.querySelector('.btns');$('button','pri',b,'🔁 Rematch').onclick=()=>{const nf=NET.first==='h'?'g':'h';NET.send({t:'start',g:gid,first:nf});openDuel(gid,nf)};
-    $('button','',b,NET.host?'Choose another game':'Back to lobby').onclick=()=>{if(NET.host)NET.send({t:'lobby'});start(LOBBY,0)};
-    $('button','',b,'Leave').onclick=()=>{NET.close();goMenu()};ov.classList.add('on')},900)}
+function openDuel(id,first,pl){const g=DUELS.find(d=>d.id===id);if(!g)return;NET.first=first;if(pl)NET.pl=pl;const k=NET.pl.slice().sort().join();if(k!==NET.scoreKey){NET.scoreKey=k;NET.score=[0,0]}NET.playing='';start(g,0)}
+function startDuel(gid,opp){const f=Math.random()<.5?'h':'g',pl=[NET.id,opp];NET.send({t:'start',g:gid,first:f,pl});openDuel(gid,f,pl)}
+function openParty(id,pl,seed){const g=PARTY.find(d=>d.id===id);if(!g)return;NET.pl=pl;NET.seed=seed;NET.playing='';start(g,0)}
+function startParty(gid){const pl=NET.players().map(p=>p.id),seed=1+Math.floor(Math.random()*2e9);NET.send({t:'pstart',g:gid,pl,seed});openParty(gid,pl,seed)}
+function backToLobby(){if(NET.host)NET.send({t:'lobby'});start(LOBBY,0)}
+function endButtons(b,rematch){if(rematch)$('button','pri',b,'🔁 Rematch').onclick=rematch;$('button','',b,NET.host?'Choose another game':'Back to lobby').onclick=backToLobby;$('button','',b,'Leave').onclick=()=>{NET.close();goMenu()};ov.classList.add('on')}
+function duelEnd(gid,seat,winner,msg){const win=winner===seat,draw=winner<0;if(!draw)NET.score[win?0:1]++;beep(win?880:draw?440:180,250);const opp=NET.nameOf(NET.pl[1-NET.pl.indexOf(NET.id)]);
+  setTimeout(()=>{ovBox.innerHTML=`<div style="font-size:46px">${draw?'🤝':win?'🏆':'😵'}</div><h3>${draw?'Draw!':win?'You win!':opp+' wins'}</h3><p>${msg||''}<br>Score: you <b>${NET.score[0]}</b> – ${opp} <b>${NET.score[1]}</b></p><div class="btns"></div>`;
+    endButtons(ovBox.querySelector('.btns'),()=>{const nf=NET.first==='h'?'g':'h';NET.send({t:'start',g:gid,first:nf,pl:NET.pl});openDuel(gid,nf,NET.pl)})},900)}
+function partyEnd(gid,me,winner,msg,names){const win=winner===me,draw=winner<0;beep(win?880:draw?440:180,250);
+  setTimeout(()=>{ovBox.innerHTML=`<div style="font-size:46px">${draw?'🤝':win?'🏆':'🎉'}</div><h3>${draw?'It’s a tie!':win?'You win!':names[winner]+' wins!'}</h3><p>${msg||''}</p><div class="btns"></div>`;
+    endButtons(ovBox.querySelector('.btns'),NET.host?()=>startParty(gid):null)},900)}
 const DUELS=[];
-function duel(def){def.duel=true;def.levels=[];def.tag='b';def.init=function(st,lv,api,ctx){const seat=((NET.host?'h':'g')===NET.first)?0:1;NET.on=null;
-  const D={seat,send:m=>NET.send({t:'mv',m}),onMove:f=>{NET.on=f},end:(w,msg)=>duelEnd(def.id,seat,w,msg),info:t=>api.info(`${t} · <b>${NET.score[0]}</b>–<b>${NET.score[1]}</b>`)};
+function duel(def){def.duel=true;def.levels=[];def.tag='b';def.init=function(st,lv,api,ctx){const role=NET.pl.indexOf(NET.id);if(role<0){start(LOBBY,0);return}const seat=(['h','g'][role]===NET.first)?0:1;NET.on=null;const opp=NET.nameOf(NET.pl[1-role]);
+  const D={seat,send:m=>NET.send({t:'mv',m,from:NET.id}),onMove:f=>{NET.on=(m,from)=>{if(from===undefined||from===NET.pl[1-role])f(m)}},end:(w,msg)=>duelEnd(def.id,seat,w,msg),info:t=>api.info(`${t} · vs ${opp} <b>${NET.score[0]}</b>–<b>${NET.score[1]}</b>`)};
   if(!NET.ready){friendLeft(true);return}def.play(st,api,ctx,D)};DUELS.push(def)}
-const myTurn=(t,D)=>t===D.seat?'Your turn':'Friend’s turn…';
+const myTurn=(t,D)=>t===D.seat?'Your turn':'Their turn…';
 
 /* ---- LOBBY ---- */
 const LOBBY={id:'lobby',name:'Play with a friend',icon:'👥',levels:[],
@@ -2938,19 +2954,27 @@ init(st,lv,api,ctx){
   NET.on=null;api.info('Two phones · Wi-Fi · no internet needed');
   const pickIp=ips=>{const L=(ips||[]).filter(x=>x.ip&&!x.ip.startsWith('127.'));const score=x=>(/^(ap|swlan|softap|wlan1|wigig)/.test(x.n)?4:0)+(x.ip.startsWith('192.168.')?2:0)+(/^wlan/.test(x.n)?1:0);L.sort((a,b)=>score(b)-score(a));return L.length?L[0].ip:''};
   const esc=x=>String(x||'').replace(/([\\;,":])/g,'\\$1');
-  function games(){const c=$('div','stepc',box,'<span class="ok">✅ Friend connected!</span><br>Pick a game to play together:');const dg=$('div','dg',box);
-    DUELS.forEach(d=>{$('button','',dg,`${d.icon}<br>${d.name}`).onclick=()=>{const f=Math.random()<.5?'h':'g';NET.send({t:'start',g:d.id,first:f});openDuel(d.id,f)}})}
+  function nameRow(){const r=$('div','row2',box);const inp=$('input','',r);inp.value=NET.name;inp.maxLength=16;inp.placeholder='Your name';const b=$('button','bigb alt',r,'Save name');b.style.flex='0 0 110px';b.style.padding='10px';
+    b.onclick=()=>{store('pname',inp.value.trim().slice(0,16)||NET.name);NET.hello();b.textContent='Saved ✓'}}
+  function playersBox(){const ps=NET.players();$('div','stepc',box,`<span class="ok">✅ ${ps.length} players connected</span><br>`+ps.map(p=>`${p.host?'👑':'📱'} ${p.name}${p.id===NET.id?' (you)':''}`).join('<br>'))}
+  function games(){const ps=NET.players(),n=ps.length;const pg=PARTY.filter(g=>n>=g.min&&n<=g.max);
+    if(pg.length){$('div','stepc',box,`<b>Everyone plays together</b> (${n} players)`);const dg=$('div','dg',box);pg.forEach(g=>{$('button','',dg,`${g.icon}<br>${g.name}<br><small style="color:#9a9ab5">${g.min}–${g.max} players</small>`).onclick=()=>startParty(g.id)})}
+    $('div','stepc',box,n>2?'<b>2-player games</b> – you choose who to play':'<b>2-player games</b>');const dg2=$('div','dg',box);
+    DUELS.forEach(d=>{$('button','',dg2,`${d.icon}<br>${d.name}`).onclick=()=>{const others=ps.filter(p=>p.id!==NET.id);if(others.length===1)return startDuel(d.id,others[0].id);pickOpp(d)}})}
+  function pickOpp(d){NET.onPeers=null;box.innerHTML='';$('div','stepc',box,`Play <b>${d.icon} ${d.name}</b> against:`);NET.players().filter(p=>p.id!==NET.id).forEach(p=>{$('button','bigb',box,`📱 ${p.name}`).onclick=()=>{NET.onPeers=onP;startDuel(d.id,p.id)}});
+    $('button','bigb alt',box,'Back').onclick=()=>{NET.onPeers=onP;render()}}
   function render(){box.innerHTML='';
-    if(NET.ready){if(NET.host)games();else $('div','stepc',box,'<span class="ok">✅ Connected to your friend!</span><br><br>Waiting for them to pick a game…');
-      $('button','bigb alt',box,'Disconnect').onclick=()=>{NET.close();if(isApp&&NET.host)AndroidHost.stopHost();render()};return}
+    if(NET.ready){playersBox();if(NET.host)games();else $('div','stepc',box,NET.playing?`🎮 ${NET.playing}.<br>You’ll be in the next group game.`:'Waiting for the host to pick a game…');
+      nameRow();$('button','bigb alt',box,'Disconnect').onclick=()=>{NET.close();if(isApp&&NET.host)AndroidHost.stopHost();render()};return}
     if(NET.open&&NET.host&&NET.hostInfo)return hostPanel(NET.hostInfo);
-    if(NET.open){$('div','stepc',box,'Connected – waiting for the other phone…');return}
-    if(served){$('div','stepc',box,'Connecting to your friend’s phone…');NET.connect(`ws://${location.host}/ws`,false);return}
-    if(isApp){$('div','stepc',box,'<b>Both phones:</b> turn on <b>airplane mode</b>, then turn <b>Wi-Fi</b> back on (no internet needed).<br><br>One <b>Android</b> phone hosts. The other phone (Android or iPhone) joins.');
+    nameRow();
+    if(NET.open){$('div','stepc',box,'Connected – waiting for another phone…');return}
+    if(served){$('div','stepc',box,'Connecting to the host phone…');NET.connect(`ws://${location.host}/ws`,false);return}
+    if(isApp){$('div','stepc',box,'<b>All phones:</b> turn on <b>airplane mode</b>, then turn <b>Wi-Fi</b> back on (no internet needed).<br><br>One <b>Android</b> phone hosts. Everyone else (Android or iPhone, up to 8 phones) joins.');
       $('button','bigb',box,'📡 Host a game').onclick=()=>{box.innerHTML='';$('div','stepc',box,'Creating a private Wi-Fi network…<br>Allow the permission if asked.');window.onHostInfo=hostPanel;AndroidHost.startHost(true)};
       $('button','bigb alt',box,'📲 Join a friend').onclick=joinPanel;return}
-    if(secure){$('div','stepc',box,'<b>To join a friend:</b><br>1. Your friend opens the <b>Offline Arcade Android app</b> and taps <b>Host a game</b>.<br>2. Scan their <b>first QR code</b> with your <b>Camera</b> to join their Wi-Fi.<br>3. Scan their <b>second QR code</b> – the game opens in Safari, connected to them.<br><br><small>Hosting needs the Android app; iPhone, iPad and Mac can join.</small>');return}
-    $('div','stepc',box,'To <b>host</b> a 2-player game, open this in the <b>Offline Arcade Android app</b>.<br><br>To <b>join</b>, connect to your friend’s Wi-Fi and scan the second QR code on their screen – or type their address:');manual(box)}
+    if(secure){$('div','stepc',box,'<b>To join a game:</b><br>1. The host opens the <b>Offline Arcade Android app</b> and taps <b>Host a game</b>.<br>2. Scan their <b>first QR code</b> with your <b>Camera</b> to join their Wi-Fi.<br>3. Scan their <b>second QR code</b> – the game opens in Safari, connected to them.<br><br><small>Hosting needs the Android app; iPhone, iPad and Mac can join.</small>');return}
+    $('div','stepc',box,'To <b>host</b>, open this in the <b>Offline Arcade Android app</b>.<br><br>To <b>join</b>, connect to the host’s Wi-Fi and scan the second QR code on their screen – or type their address:');manual(box)}
   function manual(par){const r=$('div','row2',par);const inp=$('input','',r);inp.placeholder='e.g. 192.168.49.1';inp.inputMode='decimal';const b=$('button','bigb',r,'Join');b.style.flex='0 0 90px';b.style.padding='12px';
     b.onclick=()=>{const v=inp.value.trim();if(!v)return;const hp=v.includes(':')?v:v+':8080';msg.innerHTML='Connecting…';NET.connect(`ws://${hp}/ws`,false);ctx.after(()=>{if(!NET.open)msg.innerHTML='<span class="err">Couldn’t connect. Check both phones are on the same Wi-Fi.</span>'},4000)};const msg=$('div','',par)}
   function hostPanel(info){NET.hostInfo=info;window.onHostInfo=null;box.innerHTML='';if(info.mode==='error'){$('div','stepc',box,`<span class="err">${info.error}</span>`);return}
@@ -2961,13 +2985,13 @@ init(st,lv,api,ctx){
     const c2=$('div','stepc',box,`<b>Step 2 – open the game</b><br><b>iPhone:</b> scan this with the camera to play in Safari.<br><b>Android with the app:</b> tap “Join a friend”.`);const q2=$('canvas','',c2);
     if(ip)QR.draw(q2,url,200);else{q2.style.display='none';let tries=0;const re=()=>{if(curG!==LOBBY||NET.ready||NET.hostInfo!==info)return;let ips=[];try{ips=JSON.parse(AndroidHost.localIps())}catch(e){}if(pickIp(ips))hostPanel({...info,ips});else if(++tries<20)ctx.after(re,1000)};ctx.after(re,1000)}
     $('div','',c2,`<small>${ip?url.replace('/#join',''):'Finding this phone’s Wi-Fi address…'}</small>`);
-    $('div','stepc',box,'⏳ Waiting for your friend…');if(info.mode==='hotspot')$('button','bigb alt',box,'Use my current Wi-Fi / hotspot instead').onclick=()=>{AndroidHost.stopHost();NET.close();NET.hostInfo=null;window.onHostInfo=hostPanel;box.innerHTML='';AndroidHost.startHost(false)};
+    $('div','stepc',box,'⏳ Waiting for players… (up to 8 phones can join)');if(info.mode==='hotspot')$('button','bigb alt',box,'Use my current Wi-Fi / hotspot instead').onclick=()=>{AndroidHost.stopHost();NET.close();NET.hostInfo=null;window.onHostInfo=hostPanel;box.innerHTML='';AndroidHost.startHost(false)};
     $('button','bigb alt',box,'Cancel').onclick=()=>{NET.close();NET.hostInfo=null;AndroidHost.stopHost();render()}}
   function joinPanel(){box.innerHTML='';$('div','stepc',box,'<b>1.</b> Connect this phone to your friend’s Wi-Fi (scan their first QR code with the camera, or pick the network in Settings).<br><b>2.</b> Come back here and tap Connect.');
     const st2=$('div','',box);$('button','bigb',box,'🔗 Connect').onclick=()=>{const gw=AndroidHost.gateway();if(!gw){st2.innerHTML='<span class="err">Not connected to Wi-Fi yet.</span>';return}st2.textContent='Connecting to '+gw+'…';NET.connect(`ws://${gw}:8080/ws`,false);
       ctx.after(()=>{if(!NET.open)st2.innerHTML='<span class="err">No game found. Make sure your friend tapped “Host a game”, or type their address below.</span>'},4000)};
     $('div','stepc',box,'Or type the address shown under their QR code:');manual(box);$('button','bigb alt',box,'Back').onclick=render}
-  NET.onPeers=()=>{if(curG===LOBBY)render()};render();
+  const onP=()=>{if(curG===LOBBY)render()};NET.onPeers=onP;render();
 }};
 (function(){const m=document.getElementById('menu'),f=document.getElementById('filters');const b=document.createElement('button');b.id='duelBanner';
   b.innerHTML='<span style="font-size:30px">👥</span><span>Play with a friend<small>Two phones over Wi-Fi – works on a plane, no internet</small></span>';b.onclick=()=>start(LOBBY,0);m.insertBefore(b,f);
@@ -3095,6 +3119,104 @@ duel({id:'d_battle',name:'Battleships',icon:'🚢',play(st,api,ctx,D){const n=8,
     else if(m.k==='r'){waiting=false;enemy[m.i]=m.r?2:1;if(m.r===2){m.cells.forEach(c=>enemy[c]=3);sunkE++;lbl.textContent='💥 You sank a ship!'}beep(m.r?220:500,m.r?200:80,m.r?'square':'triangle');turn=1-D.seat;
       if(m.all){done=true;render();D.end(D.seat,'You sank their whole fleet')}else render()}});
   render()}});
+
+/* ================= GROUP GAMES (3–8 phones) ================= */
+const PARTY=[];
+const mulberry=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const sRand=(rng,a)=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const PCL=['#22d3ee','#f87171','#facc15','#a78bfa','#4ade80','#fb923c','#f472b6','#94a3b8'];
+function party(def){def.party=true;def.levels=[];def.tag='b';def.init=function(st,lv,api,ctx){const me=NET.pl.indexOf(NET.id);if(me<0){start(LOBBY,0);return}NET.on=null;const names=NET.pl.map(id=>NET.nameOf(id));
+  const P={me,n:NET.pl.length,names,rng:mulberry(NET.seed),send:m=>NET.send({t:'mv',m,from:NET.id}),onMove:f=>{NET.on=(m,from)=>{const s=NET.pl.indexOf(from);if(s>=0&&s!==me)f(m,s)}},
+    end:(w,msg)=>partyEnd(def.id,me,w,msg,names),who:i=>`<span style="color:${PCL[i]}">●</span>${i===me?'You':names[i]}`,info:t=>api.info(t)};
+  if(!NET.ready){friendLeft(true);return}def.play(st,api,ctx,P)};PARTY.push(def)}
+const bestOf=a=>{const m=Math.max(...a),w=a.map((v,i)=>v===m?i:-1).filter(i=>i>=0);return w.length===1?w[0]:-1};
+const board=(P,a)=>a.map((v,i)=>`${P.who(i)} <b>${v}</b>`).join(' ');
+
+/* Dots & Boxes for 2–4 */
+party({id:'p_dots',name:'Dots & Boxes',icon:'🔳',min:2,max:4,play(st,api,ctx,P){const n=P.n<=2?4:5,{w,h}=avail();const S=Math.min(w,h-60,440),pad=22,u=(S-pad*2)/n;const cv=$('canvas','',st);cv.width=cv.height=S;const g=cv.getContext('2d');const stat=$('div','status',st);
+  const H=Array((n+1)*n).fill(-1),V=Array(n*(n+1)).fill(-1),own=Array(n*n).fill(-1);let turn=0,done=false;
+  const sides=b=>{const r=b/n|0,c=b%n;return(H[r*n+c]>=0)+(H[(r+1)*n+c]>=0)+(V[r*(n+1)+c]>=0)+(V[r*(n+1)+c+1]>=0)};
+  const boxesOf=(t,i)=>{if(t==='h'){const r=i/n|0,c=i%n;return[r>0?(r-1)*n+c:-1,r<n?r*n+c:-1].filter(x=>x>=0)}const r=i/(n+1)|0,c=i%(n+1);return[c>0?r*n+c-1:-1,c<n?r*n+c:-1].filter(x=>x>=0)};
+  function mv(t,i,p){const A=t==='h'?H:V;if(done||p!==turn||A[i]>=0)return false;A[i]=p;let got=0;boxesOf(t,i).forEach(b=>{if(own[b]<0&&sides(b)===4){own[b]=p;got++}});if(!got)turn=(turn+1)%P.n;beep(got?700:450,50);
+    if(own.every(v=>v>=0)){done=true;const c=[...Array(P.n)].map((_,k)=>own.filter(v=>v===k).length);draw();P.end(bestOf(c),'Boxes: '+c.map((v,k)=>`${P.names[k]} ${v}`).join(', '));return true}draw();return true}
+  const Pt=(r,c)=>[pad+c*u,pad+r*u];
+  ctx.on(cv,'pointerdown',e=>{if(turn!==P.me||done)return;const R=cv.getBoundingClientRect();const x=(e.clientX-R.left)*(S/R.width),y=(e.clientY-R.top)*(S/R.height);let bm=null,bd=u*.35;
+    H.forEach((v,i)=>{if(v>=0)return;const r=i/n|0,c=i%n;const[mx,my]=Pt(r,c+.5);const d=Math.hypot(x-mx,y-my);if(d<bd){bd=d;bm=['h',i]}});V.forEach((v,i)=>{if(v>=0)return;const r=i/(n+1)|0,c=i%(n+1);const[mx,my]=Pt(r+.5,c);const d=Math.hypot(x-mx,y-my);if(d<bd){bd=d;bm=['v',i]}});
+    if(bm&&mv(bm[0],bm[1],P.me))P.send(bm)});
+  function draw(){g.fillStyle='#0b0b14';g.fillRect(0,0,S,S);own.forEach((o,b)=>{if(o<0)return;const r=b/n|0,c=b%n;g.fillStyle=PCL[o]+'55';g.fillRect(pad+c*u+3,pad+r*u+3,u-6,u-6);g.fillStyle=PCL[o];g.font=`800 ${u*.32}px system-ui`;g.textAlign='center';g.textBaseline='middle';g.fillText((P.names[o]||'?').slice(0,3),pad+c*u+u/2,pad+r*u+u/2)});
+    g.lineCap='round';g.lineWidth=6;const ln=(v,a,b,x2,y2)=>{g.strokeStyle=v>=0?PCL[v]:'#ffffff12';g.beginPath();g.moveTo(a,b);g.lineTo(x2,y2);g.stroke()};
+    H.forEach((v,i)=>{const r=i/n|0,c=i%n;ln(v,...Pt(r,c),...Pt(r,c+1))});V.forEach((v,i)=>{const r=i/(n+1)|0,c=i%(n+1);ln(v,...Pt(r,c),...Pt(r+1,c))});g.fillStyle='#eef';for(let r=0;r<=n;r++)for(let c=0;c<=n;c++){const[a,b]=Pt(r,c);circ(g,a,b,5)}
+    stat.innerHTML=done?'':turn===P.me?'Your turn – tap between two dots':`${P.who(turn)}’s turn…`;P.info(board(P,[...Array(P.n)].map((_,k)=>own.filter(v=>v===k).length)))}
+  P.onMove((m,s)=>mv(m[0],m[1],s));draw()}});
+
+/* Snakes & Ladders for 2–6 */
+party({id:'p_snl',name:'Snakes & Ladders',icon:'🎲',min:2,max:6,play(st,api,ctx,P){const JUMP={4:14,9:31,20:38,28:84,40:59,51:67,63:81,71:91,17:7,54:34,62:19,64:60,87:24,93:73,95:75,99:78};
+  const pos=Array(P.n).fill(0);let turn=0,busy=false,done=false;const q=[];const{w,h}=avail();const S=Math.min(w,h-130,460),u=S/10;const cv=$('canvas','',st);cv.width=cv.height=S;const g=cv.getContext('2d');
+  const die=$('div','big',st,'🎲');die.style.cssText='margin:8px 0 2px;font-size:44px';const stat=$('div','status',st);stat.style.marginTop='0';const pad=$('div','pad',st);const rb=$('button','wide',pad,'ROLL');rb.onclick=()=>{if(turn===P.me&&!busy&&!done){const d=1+rnd(6);P.send({d});go(P.me,d)}};
+  const xy=p=>{const i=p-1,r=Math.floor(i/10),c=r%2?9-i%10:i%10;return[c*u+u/2,S-(r*u+u/2)]};
+  function draw(){for(let i=1;i<=100;i++){const[x,y]=xy(i);g.fillStyle=(Math.floor((i-1)/10)+i)%2?'#1e293b':'#334155';g.fillRect(x-u/2,y-u/2,u,u);g.fillStyle='#94a3b8';g.font=`${u*.22}px system-ui`;g.textAlign='left';g.textBaseline='top';g.fillText(i,x-u/2+2,y-u/2+2)}
+    Object.entries(JUMP).forEach(([a,b])=>{const[x1,y1]=xy(+a),[x2,y2]=xy(b);g.lineCap='round';if(b>a){g.strokeStyle='#d97706';g.lineWidth=u*.09}else{g.strokeStyle='#22c55e';g.lineWidth=u*.14}g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke()});
+    pos.forEach((p,k)=>{const[x,y]=p?xy(p):[u*.3+k*u*.25,S-u*.3];g.fillStyle=PCL[k];g.strokeStyle='#000';g.lineWidth=2;g.beginPath();g.arc(x+((k%3)-1)*u*.2,y+(k>2?u*.18:-u*.05),u*.18,0,7);g.fill();g.stroke()});
+    rb.disabled=!(turn===P.me&&!busy&&!done);rb.style.opacity=rb.disabled?.4:1;if(!busy&&!done)stat.innerHTML=turn===P.me?'Your turn – tap ROLL':`${P.who(turn)}’s turn…`;P.info(board(P,pos))}
+  function go(p,d){if(busy){q.push([p,d]);return}if(p!==turn||done)return;busy=true;die.textContent='⚀⚁⚂⚃⚄⚅'[d-1];let t=pos[p]+d;if(t>100)t=100-(t-100);const steps=[];for(let k=pos[p]+1;k<=Math.min(t,100);k++)steps.push(k);if(pos[p]+d>100)for(let k=99;k>=t;k--)steps.push(k);
+    const tick=()=>{if(steps.length){pos[p]=steps.shift();beep(400+pos[p]*3,25);draw();ctx.after(tick,100);return}
+      if(JUMP[pos[p]]){stat.innerHTML=`${P.who(p)} ${JUMP[pos[p]]>pos[p]?'climbed a ladder 🪜':'slid down a snake 🐍'}`;pos[p]=JUMP[pos[p]]}else stat.innerHTML=`${P.who(p)} rolled ${d}`;
+      if(pos[p]===100){done=true;busy=false;draw();P.end(p,'First to 100!');return}turn=d===6?p:(p+1)%P.n;busy=false;draw();if(q.length)go(...q.shift())};tick()}
+  P.onMove((m,s)=>go(s,m.d));draw()}});
+
+/* Pig Dice for 2–6 */
+party({id:'p_pig',name:'Pig Dice',icon:'🐷',min:2,max:6,play(st,api,ctx,P){const goal=50,F='⚀⚁⚂⚃⚄⚅';const sc=Array(P.n).fill(0);let tp=0,turn=0,done=false;
+  const box=$('div','ctr',st);const die=$('div','big',box,'🎲');die.style.fontSize='86px';const msg=$('div','status',box,'');const pad=$('div','pad',box);
+  const rb=$('button','wide',pad,'🎲 Roll'),hb=$('button','wide',pad,'✋ Hold');rb.onclick=()=>{if(turn===P.me&&!done){const d=1+rnd(6);P.send({k:'r',d});act('r',d,P.me)}};hb.onclick=()=>{if(turn===P.me&&!done&&tp){P.send({k:'h'});act('h',0,P.me)}};
+  function act(k,d,p){if(p!==turn||done)return;if(k==='r'){die.textContent=F[d-1];beep(d===1?150:500,80);if(d===1){msg.innerHTML=`${P.who(p)} rolled a 1 – lost ${tp} points!`;tp=0;turn=(turn+1)%P.n}else{tp+=d;msg.innerHTML=`${P.who(p)} rolled ${d}`;if(sc[p]+tp>=goal){sc[p]+=tp;tp=0;done=true;ui();P.end(p,`Reached ${goal}`);return}}}
+    else{sc[p]+=tp;msg.innerHTML=`${P.who(p)} banked ${tp}`;tp=0;turn=(turn+1)%P.n;beep(700,80)}ui()}
+  function ui(){const my=turn===P.me&&!done;rb.disabled=!my;hb.disabled=!my||!tp;rb.style.opacity=my?1:.4;hb.style.opacity=my&&tp?1:.4;P.info(board(P,sc)+` · turn <b>${tp}</b> · to ${goal}`);if(!done&&!msg.dataset.k)msg.innerHTML+=`<br>${turn===P.me?'Your turn':P.who(turn)+'’s turn…'}`}
+  msg.innerHTML='Roll to build points, hold to bank them. A 1 loses this turn’s points.';P.onMove((m,s)=>act(m.k,m.d,s));ui()}});
+
+/* Crazy Eights for 2–5 */
+party({id:'p_c8',name:'Crazy Eights',icon:'8️⃣',min:2,max:5,play(st,api,ctx,P){let deck=sRand(P.rng,newDeck52().sort((a,b)=>a.s-b.s||a.r-b.r));const H=[...Array(P.n)].map(()=>[]);const k=P.n<=2?7:5;
+  for(let r=0;r<k;r++)for(let p=0;p<P.n;p++)H[p].push(deck.pop());let pile=[deck.pop()];while(pile[0].r===8){deck.unshift(pile.pop());pile.push(deck.pop())}let suit=pile[0].s,turn=0,done=false,choosing=null;
+  const box=$('div','ctr',st);const opp=$('div','status',box,'');const mid=$('div','',box);mid.style.cssText='display:flex;gap:30px;align-items:center;margin:16px 0';const stat=$('div','status',box,'');const hand=$('div','hand2',box);const sp=$('div','suitp',box);
+  const top=()=>pile[pile.length-1],okc=c=>c.r===8||c.s===suit||c.r===top().r;
+  const drawOne=p=>{if(!deck.length&&pile.length>1){const t=pile.pop();deck=sRand(P.rng,pile);pile=[t]}if(deck.length)H[p].push(deck.pop())};
+  function act(m,p){if(p!==turn||done)return;if(m.k==='p'){const i=H[p].findIndex(c=>c.r===m.r&&c.s===m.s);if(i<0)return;const c=H[p].splice(i,1)[0];pile.push(c);suit=c.r===8?m.su:c.s;beep(500,50);stat.innerHTML=`${P.who(p)} played ${CRN[c.r]}${CSU[c.s]}${c.r===8?' → '+CSU[suit]:''}`;
+      if(!H[p].length){done=true;render();P.end(p,'All cards played');return}turn=(turn+1)%P.n}
+    else{drawOne(p);const c=H[p][H[p].length-1];beep(300,40);if(!c||!okc(c)){stat.innerHTML=`${P.who(p)} drew and passed`;turn=(turn+1)%P.n}else stat.innerHTML=`${P.who(p)} drew a card`}render()}
+  function render(){opp.innerHTML=H.map((x,i)=>i===P.me?'':`${P.who(i)}: <b>${x.length}</b>🂠`).filter(Boolean).join(' &nbsp; ');mid.innerHTML='';const my=turn===P.me&&!done&&!choosing;
+    const dk=$('div','cdi dn',mid);dk.onclick=()=>{if(my&&!H[P.me].some(okc)){P.send({k:'d'});act({k:'d'},P.me)}};$('div','cdi'+(cRed(top())?' red':''),mid,cardHTML(top()));
+    $('div','',mid,`<div style="font-size:14px;color:#9a9ab5">Suit</div><div style="font-size:34px;color:${suit===1||suit===2?'#ef4444':'#eee'}">${CSU[suit]}</div>`);
+    hand.innerHTML='';H[P.me].slice().sort((a,b)=>a.s-b.s||a.r-b.r).forEach(c=>{const d=$('div','cdi'+(cRed(c)?' red':'')+(my&&okc(c)?' ok':''),hand,cardHTML(c));d.onclick=()=>{if(!my||!okc(c))return;if(c.r===8){choosing=c;render();return}const m={k:'p',r:c.r,s:c.s};P.send(m);act(m,P.me)}});
+    sp.innerHTML='';if(choosing)CSU.forEach((x,i)=>{const b=$('button','',sp,x);if(i===1||i===2)b.style.color='#dc2626';b.onclick=()=>{const m={k:'p',r:choosing.r,s:choosing.s,su:i};choosing=null;P.send(m);act(m,P.me)}});
+    if(!done&&!stat.innerHTML.includes('turn'))stat.innerHTML+=(stat.innerHTML?' · ':'')+(turn===P.me?(choosing?'Choose a suit':H[P.me].some(okc)?'Your turn – tap a highlighted card':'Your turn – no match, tap the deck to draw'):`${P.who(turn)}’s turn`);
+    P.info(`You have <b>${H[P.me].length}</b> cards · deck <b>${deck.length}</b>`)}
+  P.onMove((m,s)=>act(m,s));render()}});
+
+/* Math Race for 2–8 (everyone at once) */
+party({id:'p_math',name:'Math Race',icon:'➗',min:2,max:8,play(st,api,ctx,P){const goal=12,R=P.rng,ri=(a,b)=>a+Math.floor(R()*(b-a+1));const Q=[];
+  for(let i=0;i<80;i++){const op=['+','−','×'][Math.floor(R()*3)];let a,b,v;if(op==='+'){a=ri(2,40);b=ri(2,40);v=a+b}else if(op==='−'){a=ri(10,60);b=ri(1,a);v=a-b}else{a=ri(2,12);b=ri(2,10);v=a*b}
+    const set=new Set([v]);while(set.size<4){const d=v+(R()<.5?-1:1)*ri(1,Math.max(3,Math.round(v*.2)));if(d>=0)set.add(d)}Q.push({t:`${a} ${op} ${b}`,v,o:sRand(R,[...set])})}
+  const sc=Array(P.n).fill(0);let k=0,lock=0,done=false,go=false;const box=$('div','qm',st);box.style.cssText='display:flex;flex-direction:column;align-items:center;width:100%';const q=$('div','q',box,'3');const opts=$('div','opts',box);const msg=$('div','status',box,`First to ${goal} correct answers wins!`);
+  const inf=()=>P.info(board(P,sc));inf();
+  function show(){const it=Q[k%Q.length];q.textContent=it.t;opts.innerHTML='';it.o.forEach(x=>{const b=$('button','',opts,x);b.onclick=()=>pick(x,b,it)})}
+  function pick(x,b,it){if(!go||done||Date.now()<lock)return;if(x===it.v){sc[P.me]++;beep(760,60);P.send({v:sc[P.me]});inf();check();if(!done){k++;show()}}else{lock=Date.now()+1500;b.classList.add('bad');beep(160,160,'square');msg.textContent='Wrong – wait a moment…';ctx.after(()=>msg.textContent=`First to ${goal} correct answers wins!`,1500)}}
+  function check(){const w=sc.findIndex(v=>v>=goal);if(w>=0&&!done){done=true;go=false;P.end(w,board(P,sc).replace(/<[^>]+>/g,''))}}
+  P.onMove((m,s)=>{sc[s]=Math.max(sc[s],m.v);inf();check()});
+  let c=3;const id=ctx.every(()=>{c--;if(c>0){q.textContent=c;beep(400,80)}else{clearInterval(id);go=true;beep(900,120);show()}},800)}});
+
+/* Trivia Race for 2–8 */
+party({id:'p_trivia',name:'Trivia Race',icon:'❓',min:2,max:8,play(st,api,ctx,P){const all=[].concat(...TRIVIA);const Qs=sRand(P.rng,all.slice()).slice(0,10);const host=P.me===0,TL=12000;
+  const sc=Array(P.n).fill(0);let k=-1,got={},t0=0,done=false;const box=$('div','ctr',st);const tm=$('div','status',box,'');const q=$('div','tq',box,'Get ready…');const ans=$('div','ta',box);const msg=$('div','status',box,'Faster correct answers score more points');
+  const inf=()=>P.info(board(P,sc)+(k>=0?` · Q <b>${k+1}</b>/10`:''));inf();
+  function showQ(i){if(i<=k||done)return;k=i;got={};t0=performance.now();const[qq,...o]=Qs[i];const right=o[0];q.textContent=qq;ans.innerHTML='';msg.textContent='Faster correct answers score more points';
+    sRand(mulberry(NET.seed+i),o.slice()).forEach(x=>{const b=$('button','',ans,x);b.onclick=()=>{if(got[P.me]!=null||k!==i)return;const ms=performance.now()-t0;const pts=x===right?100+Math.max(0,Math.round(50*(1-ms/TL))):0;
+      b.classList.add(pts?'ok':'bad');if(!pts)[...ans.children].forEach(e=>{if(e.textContent===right)e.classList.add('ok')});beep(pts?760:160,120);msg.textContent=pts?`+${pts} points! Waiting for others…`:'Wrong! Waiting for others…';P.send({k:'a',i,pts});rec(i,P.me,pts)}});
+    inf();if(host)ctx.after(()=>{if(k===i)next()},TL+400)}
+  function rec(i,s,pts){if(i!==k||got[s]!=null)return;got[s]=pts;sc[s]+=pts;inf();if(host&&Object.keys(got).length>=P.n)ctx.after(()=>{if(k===i)next()},1300)}
+  function next(){if(done)return;if(k+1<10){P.send({k:'q',i:k+1});showQ(k+1)}else{P.send({k:'f'});fin()}}
+  function fin(){if(done)return;done=true;P.end(bestOf(sc),board(P,sc).replace(/<[^>]+>/g,''))}
+  P.onMove((m,s)=>{if(m.k==='q')showQ(m.i);else if(m.k==='a')rec(m.i,s,m.pts);else if(m.k==='f')fin()});
+  ctx.every(()=>{if(k>=0&&!done){const left=Math.max(0,Math.ceil((TL-(performance.now()-t0))/1000));tm.textContent=`⏱ ${left}s`}},250);
+  if(host)ctx.after(()=>next(),1500)}});
 
 /* ============ MENU ============ */
 const TAGS={t:'Thinking',a:'Arcade',b:'Board',w:'Word',c:'Cards'};
