@@ -43,3 +43,8 @@ Installing the new APK over the old one keeps your best scores.
 
 The host must be an Android phone with the app. If the app can't create its own Wi-Fi, turn on the
 phone's hotspot (or join any shared Wi-Fi) and tap “Use my current Wi-Fi / hotspot instead”.
+
+## iPhone, iPad and Mac
+
+Open **https://romio103.github.io/offline-arcade/** in **Safari**, tap the **Share** button, then **Add to Home Screen**.
+It gets its own icon, opens full-screen, and works offline after the first visit.
